@@ -1,0 +1,6 @@
+{
+  "name": "Tablica MPK — Generator HTML i API BLE",
+  "description": "Aplikacja webowa do generowania tablic odjazdów komunikacji miejskiej jako samodzielnych stron HTML oraz prostego API dla wyświetlaczy LED BLE.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

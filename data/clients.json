@@ -1,0 +1,36 @@
+[
+  {
+    "id": "esp32-salon",
+    "name": "esp32-salon",
+    "kind": "esp32",
+    "bleMac": "",
+    "bleName": "",
+    "ip": "93.159.7.47",
+    "appVersion": "",
+    "lastSeen": 1798119426,
+    "lastStatus": "Połączono",
+    "config": {
+      "city": "bielskoBiala",
+      "stops": [
+        "3-maja-dworzec2-1lmae"
+      ],
+      "lines": [],
+      "maxMin": 45,
+      "maxPages": 4,
+      "width": 64,
+      "height": 16,
+      "brightness": 90,
+      "slot": 0,
+      "scroll": true,
+      "frameMs": 160,
+      "pageSec": 6,
+      "bgColor": "#000000",
+      "lineColor": "#FFAA00",
+      "destColor": "#FFFFFF",
+      "liveColor": "#00FF88",
+      "schedColor": "#FFCC44",
+      "delayColor": "#FF5555",
+      "updatedAt": 1798119426
+    }
+  }
+]
