@@ -34,6 +34,7 @@ interface LedColors {
   bgColor: string;
   lineColor: string;
   destColor: string;
+  carrierColor: string;
   liveColor: string;
   schedColor: string;
   delayColor: string;
@@ -73,6 +74,7 @@ const DEFAULT_COLORS: LedColors = {
   bgColor: '#000000',
   lineColor: '#FFAA00',
   destColor: '#FFFFFF',
+  carrierColor: '#00D4FF',
   liveColor: '#00FF88',
   schedColor: '#FFCC44',
   delayColor: '#FF5555',
@@ -85,7 +87,8 @@ const MATRIX_SIZES = [
 ] as const;
 
 const COLOR_FIELDS: { key: keyof LedColors; label: string }[] = [
-  { key: 'lineColor', label: 'Linia / Pociąg' },
+  { key: 'lineColor', label: 'Linia / Peron' },
+  { key: 'carrierColor', label: 'Przewoźnik' },
   { key: 'destColor', label: 'Kierunek' },
   { key: 'liveColor', label: 'Na żywo' },
   { key: 'schedColor', label: 'Rozkład' },
@@ -526,6 +529,7 @@ export function Esp32Tab({
       bgColor: colors.bgColor,
       lineColor: colors.lineColor,
       destColor: colors.destColor,
+      carrierColor: colors.carrierColor,
       liveColor: colors.liveColor,
       schedColor: colors.schedColor,
       delayColor: colors.delayColor,
@@ -608,6 +612,7 @@ export function Esp32Tab({
       bgColor: c.bgColor,
       lineColor: c.lineColor,
       destColor: c.destColor,
+      carrierColor: c.carrierColor || DEFAULT_COLORS.carrierColor,
       liveColor: c.liveColor,
       schedColor: c.schedColor,
       delayColor: c.delayColor,
@@ -1348,7 +1353,7 @@ export function Esp32Tab({
               Przywróć domyślne
             </button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
             {COLOR_FIELDS.map((f) => (
               <label key={f.key} className="flex items-center gap-2 border border-slate-200 rounded-lg px-2.5 py-1.5 cursor-pointer hover:bg-slate-50">
                 <input

@@ -1,6 +1,7 @@
 import zlib from 'zlib';
 import type { DepartureItem } from './transit.ts';
 import { draw4x6Clipped, measure4x6 } from '../src/lib/font4x6.ts';
+import { getTransitDisplayParts } from '../src/lib/transitDisplay.ts';
 
 type Rgb = [number, number, number];
 
@@ -8,6 +9,7 @@ const DEFAULT_COLORS: LedColorScheme = {
   bgColor: '#000000',
   lineColor: '#FFAA00',
   destColor: '#FFFFFF',
+  carrierColor: '#00D4FF',
   liveColor: '#00FF88',
   schedColor: '#FFCC44',
   delayColor: '#FF5555',
@@ -20,6 +22,7 @@ export interface LedColorScheme {
   bgColor: string;
   lineColor: string;
   destColor: string;
+  carrierColor: string;
   liveColor: string;
   schedColor: string;
   delayColor: string;
@@ -51,6 +54,7 @@ function buildPalette(colors?: Partial<LedColorScheme>): Rgb[] {
     hexToRgb(colors?.delayColor ?? DEFAULT_COLORS.delayColor),
     DOT_ACTIVE_RGB,
     DOT_IDLE_RGB,
+    hexToRgb(colors?.carrierColor ?? DEFAULT_COLORS.carrierColor),
   ];
 }
 
@@ -62,6 +66,7 @@ const IDX_SCHED = 4;
 const IDX_DELAY = 5;
 const IDX_DOT_ACTIVE = 6;
 const IDX_DOT_IDLE = 7;
+const IDX_CARRIER = 8;
 
 // Tablica CRC32 zgodna ze specyfikacją PNG i protokołem iPixel Color
 const CRC32_TABLE = new Uint32Array(256);
@@ -223,7 +228,7 @@ function encodeIndexedGif(
   palette: Rgb[],
   frameMs: number,
 ): Buffer {
-  const minCodeSize = 3; // 8 kolorów (2^3)
+  const minCodeSize = 4; // 16 kolorów (2^4) — mieści m.in. osobny kolor przewoźnika PKP
   const delayCs = Math.max(2, Math.min(6000, Math.round(frameMs / 10)));
 
   const parts: Buffer[] = [];
@@ -235,15 +240,15 @@ function encodeIndexedGif(
   const lsd = Buffer.alloc(7);
   lsd.writeUInt16LE(width, 0);
   lsd.writeUInt16LE(height, 2);
-  // Global Color Table Flag (1) | Color Res (010 -> 3 bit) | Sort (0) | Size (010 -> 8 kolorów)
-  lsd[4] = 0b10100010;
+  // Global Color Table Flag (1) | Color Res (011 -> 4 bit) | Sort (0) | Size (011 -> 16 kolorów)
+  lsd[4] = 0b10110011;
   lsd[5] = 0; // bg index
   lsd[6] = 0; // aspect ratio
   parts.push(lsd);
 
-  // Global Color Table (8 * 3 = 24 bajty)
-  const gct = Buffer.alloc(8 * 3);
-  for (let i = 0; i < 8; i++) {
+  // Global Color Table (16 * 3 = 48 bajtów)
+  const gct = Buffer.alloc(16 * 3);
+  for (let i = 0; i < 16; i++) {
     const c = palette[i] ?? [0, 0, 0];
     gct[i * 3] = c[0];
     gct[i * 3 + 1] = c[1];
@@ -304,6 +309,8 @@ interface RowLayout {
   lineStr: string;
   etaStr: string;
   etaIdx: number;
+  carrier: string;
+  carrierW: number;
   dest: string;
   etaX: number;
   destX: number;
@@ -322,24 +329,6 @@ function formatLedEta(eta: string): string {
   return s.slice(0, 5);
 }
 
-function formatLedLine(line: string): string {
-  const s = (line || '').trim();
-  const low = s.toLowerCase();
-  if (low === 'kd sprinter') return 'KDS';
-  if (low === 'polregio') return 'REG';
-  if (s.length <= 4) return s;
-  if (s.includes(' ')) {
-    const abbr = s
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((p) => p[0])
-      .join('')
-      .slice(0, 4);
-    if (abbr.length >= 2) return abbr.toUpperCase();
-  }
-  return s.slice(0, 4);
-}
-
 function buildPageLayout(rows: DepartureItem[], width: number, height: number): {
   layouts: RowLayout[];
   maxOverflow: number;
@@ -348,22 +337,29 @@ function buildPageLayout(rows: DepartureItem[], width: number, height: number): 
   let maxOverflow = 0;
   const layouts: RowLayout[] = rows.map((row, idx) => {
     const y = yPositions[idx] ?? yPositions[yPositions.length - 1];
-    const lineStr = formatLedLine(row.line);
+    const parts = getTransitDisplayParts(row);
+    const lineStr = parts.leftLabel;
+    const carrier = parts.carrier.toUpperCase();
     const etaStr = formatLedEta(row.eta);
     const lw = measure4x6(lineStr);
     const ew = measure4x6(etaStr);
     const etaX = Math.max(lw + 2, width - ew);
     const destX = lw + 2;
     const maxDestW = Math.max(0, etaX - destX - 1);
-    const dest = (row.dest || '').trim().toUpperCase();
-    const dw = dest ? measure4x6(dest) : 0;
-    const overflow = maxDestW > 0 ? Math.max(0, dw - maxDestW) : 0;
+    const dest = parts.dest.toUpperCase();
+    const carrierPrefix = carrier && dest ? `${carrier} ` : carrier;
+    const carrierW = carrierPrefix ? measure4x6(carrierPrefix) : 0;
+    const destW = dest ? measure4x6(dest) : 0;
+    const totalRelW = carrierW + destW;
+    const overflow = maxDestW > 0 ? Math.max(0, totalRelW - maxDestW) : 0;
     if (overflow > maxOverflow) maxOverflow = overflow;
     return {
       y,
       lineStr,
       etaStr,
       etaIdx: etaPaletteIdx(row),
+      carrier,
+      carrierW: carrierPrefix ? measure4x6(carrier) + 2 : 0,
       dest,
       etaX,
       destX,
@@ -414,19 +410,17 @@ function paintIndexedFrame(
   for (const row of layouts) {
     draw4x6Indexed(buf, width, height, 0, row.y, row.lineStr, IDX_LINE);
     draw4x6Indexed(buf, width, height, row.etaX, row.y, row.etaStr, row.etaIdx);
-    if (row.dest && row.maxDestW > 0) {
+    if ((row.carrier || row.dest) && row.maxDestW > 0) {
       const rowOff = row.overflow > 0 ? Math.max(0, Math.min(offset, row.overflow)) : 0;
-      draw4x6Indexed(
-        buf,
-        width,
-        height,
-        row.destX - rowOff,
-        row.y,
-        row.dest,
-        IDX_DEST,
-        row.destX,
-        row.destX + row.maxDestW,
-      );
+      const clipRight = row.destX + row.maxDestW;
+      let cursorX = row.destX - rowOff;
+      if (row.carrier) {
+        draw4x6Indexed(buf, width, height, cursorX, row.y, row.carrier, IDX_CARRIER, row.destX, clipRight);
+        cursorX += measure4x6(row.carrier) + 2;
+      }
+      if (row.dest) {
+        draw4x6Indexed(buf, width, height, cursorX, row.y, row.dest, IDX_DEST, row.destX, clipRight);
+      }
     }
   }
 

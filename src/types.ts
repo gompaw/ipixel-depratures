@@ -27,6 +27,9 @@ export interface DepartureItem {
   delaySec: number;
   stopId: string;
   color: string;
+  platform?: string;
+  agency?: string;
+  isTrain?: boolean;
 }
 
 export interface DeparturesResponse {

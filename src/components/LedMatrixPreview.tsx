@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import type { DepartureItem } from '../types';
 import { draw4x6Clipped, measure4x6 } from '../lib/font4x6';
+import { getTransitDisplayParts } from '../lib/transitDisplay';
 
 interface LedMatrixPreviewProps {
   departures: DepartureItem[];
@@ -11,6 +12,7 @@ interface LedMatrixPreviewProps {
 }
 
 const LINE_RGB: [number, number, number] = [255, 170, 0];
+const CARRIER_RGB: [number, number, number] = [0, 212, 255];
 const DEST_RGB: [number, number, number] = [255, 255, 255];
 const LIVE_RGB: [number, number, number] = [0, 255, 136];
 const SCHED_RGB: [number, number, number] = [255, 204, 68];
@@ -56,15 +58,18 @@ export function LedMatrixPreview({ departures, pageSec, scroll, loading }: LedMa
   const maxOverflow = useMemo(() => {
     let max = 0;
     for (const row of activeRows) {
-      const lineStr = row.line.slice(0, 3);
+      const parts = getTransitDisplayParts(row);
+      const lineStr = parts.leftLabel;
+      const carrier = parts.carrier.toUpperCase();
+      const destClean = parts.dest.toUpperCase();
       const etaStr = formatLedEta(row.eta);
       const lw = measure4x6(lineStr);
       const ew = measure4x6(etaStr);
       const etaX = Math.max(lw + 2, MATRIX_W - ew);
       const destX = lw + 2;
       const maxDestW = Math.max(0, etaX - destX - 1);
-      const dw = measure4x6(row.dest.trim().toUpperCase());
-      if (maxDestW > 0) max = Math.max(max, Math.max(0, dw - maxDestW));
+      const relW = (carrier ? measure4x6(carrier) + (destClean ? 2 : 0) : 0) + (destClean ? measure4x6(destClean) : 0);
+      if (maxDestW > 0) max = Math.max(max, Math.max(0, relW - maxDestW));
     }
     return max;
   }, [activeRows]);
@@ -125,32 +130,32 @@ export function LedMatrixPreview({ departures, pageSec, scroll, loading }: LedMa
       const yPositions = [1, 8];
       activeRows.forEach((row, idx) => {
         const y = yPositions[idx] ?? 8;
-        const lineStr = row.line.slice(0, 3);
+        const parts = getTransitDisplayParts(row);
+        const lineStr = parts.leftLabel;
+        const carrier = parts.carrier.toUpperCase();
+        const destClean = parts.dest.toUpperCase();
         const etaStr = formatLedEta(row.eta);
         const lw = measure4x6(lineStr);
         const ew = measure4x6(etaStr);
         const etaX = Math.max(lw + 2, MATRIX_W - ew);
         const destX = lw + 2;
         const maxDestW = Math.max(0, etaX - destX - 1);
-        const destClean = row.dest.trim().toUpperCase();
-        const dw = measure4x6(destClean);
-        const overflow = Math.max(0, dw - maxDestW);
+        const relW = (carrier ? measure4x6(carrier) + (destClean ? 2 : 0) : 0) + (destClean ? measure4x6(destClean) : 0);
+        const overflow = Math.max(0, relW - maxDestW);
         const rowOff = scroll && overflow > 2 ? Math.min(scrollOffset, overflow) : 0;
 
         draw4x6Clipped(buffer, MATRIX_W, MATRIX_H, 0, y, lineStr, LINE_RGB);
         draw4x6Clipped(buffer, MATRIX_W, MATRIX_H, etaX, y, etaStr, etaColor(row));
-        if (destClean && maxDestW > 0) {
-          draw4x6Clipped(
-            buffer,
-            MATRIX_W,
-            MATRIX_H,
-            destX - rowOff,
-            y,
-            destClean,
-            DEST_RGB,
-            destX,
-            destX + maxDestW,
-          );
+        if ((carrier || destClean) && maxDestW > 0) {
+          const clipRight = destX + maxDestW;
+          let cursorX = destX - rowOff;
+          if (carrier) {
+            draw4x6Clipped(buffer, MATRIX_W, MATRIX_H, cursorX, y, carrier, CARRIER_RGB, destX, clipRight);
+            cursorX += measure4x6(carrier) + 2;
+          }
+          if (destClean) {
+            draw4x6Clipped(buffer, MATRIX_W, MATRIX_H, cursorX, y, destClean, DEST_RGB, destX, clipRight);
+          }
         }
       });
 
@@ -266,6 +271,8 @@ export function LedMatrixPreview({ departures, pageSec, scroll, loading }: LedMa
         <span className="text-[#FFCC44]">Bursztynowy: rozkład</span>
         <span aria-hidden="true">·</span>
         <span className="text-[#FF5555]">Czerwony: opóźnienie ≥ 3 min</span>
+        <span aria-hidden="true">·</span>
+        <span className="text-[#00D4FF]">Cyjan: przewoźnik PKP</span>
       </div>
     </section>
   );

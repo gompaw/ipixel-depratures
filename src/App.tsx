@@ -5,6 +5,7 @@ import { HtmlBoardTab } from './components/HtmlBoardTab';
 import { BleApiTab } from './components/BleApiTab';
 import { Esp32Tab } from './components/Esp32Tab';
 import { AuthGate } from './components/AuthGate';
+import { getTransitDisplayParts } from './lib/transitDisplay';
 import type {
   ActiveTab,
   BoardPreset,
@@ -825,7 +826,9 @@ function DashboardApp({ authToken, envPassword, onLogout, onUnauthorized }: Dash
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
                         <tr>
-                          <th className="py-2.5 pl-5 pr-3 font-medium w-20">Linia</th>
+                          <th className="py-2.5 pl-5 pr-3 font-medium w-20">
+                            {city === 'pkp' ? 'Peron' : 'Linia'}
+                          </th>
                           <th className="py-2.5 px-3 font-medium">Kierunek</th>
                           <th className="py-2.5 px-3 font-medium">Źródło</th>
                           <th className="py-2.5 pl-3 pr-5 font-medium text-right w-24">Odjazd</th>
@@ -833,6 +836,7 @@ function DashboardApp({ authToken, envPassword, onLogout, onUnauthorized }: Dash
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {depData!.departures.map((d, idx) => {
+                          const parts = getTransitDisplayParts(d);
                           const isDelayed = d.isLive && d.delaySec >= 180;
                           const statusLabel = isDelayed
                             ? `Opóźn. +${Math.round(d.delaySec / 60)} min`
@@ -848,9 +852,16 @@ function DashboardApp({ authToken, envPassword, onLogout, onUnauthorized }: Dash
                           return (
                             <tr key={`${d.line}-${d.dest}-${d.eta}-${idx}`} className="hover:bg-slate-50 transition-colors">
                               <td className="py-2.5 pl-5 pr-3 font-mono font-bold tabular-nums text-slate-900">
-                                {d.line}
+                                {parts.leftLabel}
                               </td>
-                              <td className="py-2.5 px-3 text-slate-800 max-w-[360px] truncate">{d.dest}</td>
+                              <td className="py-2.5 px-3 text-slate-800 max-w-[360px] truncate">
+                                {parts.carrier && (
+                                  <span className="font-mono font-semibold text-sky-600 mr-2">
+                                    {parts.carrier}
+                                  </span>
+                                )}
+                                {parts.dest}
+                              </td>
                               <td className={`py-2.5 px-3 text-xs font-medium whitespace-nowrap ${statusClass}`}>
                                 {statusLabel}
                               </td>

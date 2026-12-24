@@ -45,6 +45,7 @@ const THEME_STYLES: Record<BoardTheme, {
   muted: string;
   lineBg: string;
   lineText: string;
+  carrier: string;
   live: string;
   sched: string;
   delay: string;
@@ -60,6 +61,7 @@ const THEME_STYLES: Record<BoardTheme, {
     muted: '#94a3b8',
     lineBg: '#1c1506',
     lineText: '#ffaa00',
+    carrier: '#00d4ff',
     live: '#00ff88',
     sched: '#ffcc44',
     delay: '#ff5555',
@@ -75,6 +77,7 @@ const THEME_STYLES: Record<BoardTheme, {
     muted: '#b48a42',
     lineBg: '#261a07',
     lineText: '#ffd166',
+    carrier: '#7dd3fc',
     live: '#ffb703',
     sched: '#d9992b',
     delay: '#ff595e',
@@ -90,6 +93,7 @@ const THEME_STYLES: Record<BoardTheme, {
     muted: '#94a3b8',
     lineBg: '#0f172a',
     lineText: '#f59e0b',
+    carrier: '#38bdf8',
     live: '#34d399',
     sched: '#fbbf24',
     delay: '#f87171',
@@ -105,6 +109,7 @@ const THEME_STYLES: Record<BoardTheme, {
     muted: '#64748b',
     lineBg: '#0f172a',
     lineText: '#fbbf24',
+    carrier: '#0284c7',
     live: '#047857',
     sched: '#b45309',
     delay: '#dc2626',
@@ -158,6 +163,7 @@ export function renderStandaloneHtmlBoard(cfg: HtmlBoardConfig): string {
       --muted: ${t.muted};
       --line-bg: ${t.lineBg};
       --line-text: ${t.lineText};
+      --carrier: ${t.carrier};
       --live: ${t.live};
       --sched: ${t.sched};
       --delay: ${t.delay};
@@ -270,6 +276,11 @@ export function renderStandaloneHtmlBoard(cfg: HtmlBoardConfig): string {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .carrier {
+      color: var(--carrier);
+      margin-right: 0.45em;
+      font-weight: 700;
+    }
     .status {
       font-size: 0.78rem;
       font-family: "Plus Jakarta Sans", system-ui, sans-serif;
@@ -335,7 +346,7 @@ export function renderStandaloneHtmlBoard(cfg: HtmlBoardConfig): string {
 
     <main class="board">
       <div class="thead">
-        <div>Linia</div>
+        <div id="col-left">${cfg.city === 'pkp' ? 'Peron' : 'Linia'}</div>
         <div>Kierunek</div>
         <div class="right col-status">Źródło</div>
         <div class="right">Odjazd</div>
@@ -398,7 +409,17 @@ export function renderStandaloneHtmlBoard(cfg: HtmlBoardConfig): string {
         const eta = String(item[2] ?? '').replace(/m$/i, "'");
         const isLive = Boolean(item[3]);
         const delaySec = Number(item[4] ?? 0);
+        const platform = String(item[5] ?? '').trim();
+        const agency = String(item[6] ?? '').trim().toUpperCase();
+        const isTrain = Boolean(platform || agency);
         const st = statusMeta(isLive, delaySec);
+
+        const icCats = ['TLK', 'EIP', 'EIC', 'EC', 'EN', 'IC'];
+        const lineUp = line.toUpperCase();
+        const carrier = isTrain
+          ? (agency === 'IC' && icCats.indexOf(lineUp) >= 0 ? lineUp : (agency === 'SKMT' ? 'SKM' : (agency === 'LKA' ? 'ŁKA' : (agency || lineUp))))
+          : '';
+        const leftText = isTrain ? (platform ? 'P' + platform : 'P-') : line;
 
         const row = document.createElement('div');
         row.className = 'row';
@@ -406,12 +427,18 @@ export function renderStandaloneHtmlBoard(cfg: HtmlBoardConfig): string {
         const lineEl = document.createElement('div');
         const badge = document.createElement('span');
         badge.className = 'line';
-        badge.textContent = line;
+        badge.textContent = leftText;
         lineEl.appendChild(badge);
 
         const destEl = document.createElement('div');
         destEl.className = 'dest';
-        destEl.textContent = dest;
+        if (carrier) {
+          const carSpan = document.createElement('span');
+          carSpan.className = 'carrier';
+          carSpan.textContent = carrier;
+          destEl.appendChild(carSpan);
+        }
+        destEl.appendChild(document.createTextNode(dest));
 
         const statusEl = document.createElement('div');
         statusEl.className = 'status ' + st.cls;

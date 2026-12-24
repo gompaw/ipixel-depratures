@@ -23,6 +23,9 @@ export interface DepartureItem {
   delaySec: number;
   stopId: string;
   color: string;
+  platform?: string;
+  agency?: string;
+  isTrain?: boolean;
 }
 
 export interface DeparturesResponse {
@@ -342,7 +345,23 @@ async function fetchZbiorkomStop(city: string, stopId: string): Promise<Departur
       eta = etaMin === 0 ? '<1m' : `${etaMin}m`;
     }
 
-    parsed.push({ line, dest, eta, etaMin, isLive, delaySec, stopId, color });
+    const rawPlatform = dep.platform !== undefined && dep.platform !== null ? String(dep.platform).trim() : '';
+    const rawAgency = route.agency !== undefined && route.agency !== null ? String(route.agency).trim() : '';
+    const isTrain = city === 'pkp' || Number(route.type) === 2 || rawPlatform.length > 0;
+
+    parsed.push({
+      line,
+      dest,
+      eta,
+      etaMin,
+      isLive,
+      delaySec,
+      stopId,
+      color,
+      ...(rawPlatform ? { platform: rawPlatform } : {}),
+      ...(isTrain && rawAgency ? { agency: rawAgency } : {}),
+      ...(isTrain ? { isTrain: true } : {}),
+    });
   }
 
   return parsed;

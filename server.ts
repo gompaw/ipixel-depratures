@@ -196,7 +196,15 @@ app.get('/api/ble', allowReadOnlyCors, async (req, res) => {
       if (ascii) dest = stripPolish(dest);
       if (upper) dest = dest.toUpperCase();
       if (maxDest > 0 && dest.length > maxDest) dest = dest.slice(0, maxDest).trim();
-      return { line: r.line, dest, eta: r.eta, live: r.isLive ? 1 : 0, delay: r.delaySec };
+      return {
+        line: r.line,
+        dest,
+        eta: r.eta,
+        live: r.isLive ? 1 : 0,
+        delay: r.delaySec,
+        platform: r.platform ?? '',
+        agency: r.agency ?? '',
+      };
     });
 
     if (format === 'text') {
@@ -204,7 +212,7 @@ app.get('/api/ble', allowReadOnlyCors, async (req, res) => {
         .map((r) => {
           const safeDest = r.dest.replace(/[|\r\n]/g, ' ');
           const etaShort = r.eta.replace(/m$/i, "'");
-          return `${r.line}|${safeDest}|${etaShort}|${r.live ? 'LIVE' : 'SCHED'}|${r.delay}`;
+          return `${r.line}|${safeDest}|${etaShort}|${r.live ? 'LIVE' : 'SCHED'}|${r.delay}|${r.platform}|${r.agency}`;
         })
         .join('\n');
       res.type('text/plain; charset=utf-8').send(body);
@@ -212,9 +220,9 @@ app.get('/api/ble', allowReadOnlyCors, async (req, res) => {
     }
 
     if (format === 'csv') {
-      const header = 'line,dest,eta,live,delay_sec';
+      const header = 'line,dest,eta,live,delay_sec,platform,agency';
       const linesCsv = rows.map((r) =>
-        [csvCell(r.line), csvCell(r.dest), csvCell(r.eta), r.live, r.delay].join(','),
+        [csvCell(r.line), csvCell(r.dest), csvCell(r.eta), r.live, r.delay, csvCell(r.platform), csvCell(r.agency)].join(','),
       );
       res.type('text/csv; charset=utf-8').send([header, ...linesCsv].join('\n'));
       return;
@@ -223,16 +231,28 @@ app.get('/api/ble', allowReadOnlyCors, async (req, res) => {
     if (format === 'compact') {
       res.json({
         t: data.updatedAt,
-        d: rows.map((r) => ({ l: r.line, d: r.dest, e: r.eta, r: r.live, y: r.delay })),
+        d: rows.map((r) => ({
+          l: r.line,
+          d: r.dest,
+          e: r.eta,
+          r: r.live,
+          y: r.delay,
+          ...(r.platform ? { p: r.platform } : {}),
+          ...(r.agency ? { a: r.agency } : {}),
+        })),
       });
       return;
     }
 
-    // Domyślny format json — 1:1 zgodny z krotką (linia, kierunek, eta, is_rt, delay_sec) z aplikacji Python
+    // Domyślny format json — zgodny z krotką [linia, kierunek, eta, live, delay_sec] (+ opcjonalnie [peron, przewoźnik])
     res.json({
       t: data.updatedAt,
       c: data.city,
-      d: rows.map((r) => [r.line, r.dest, r.eta, r.live, r.delay]),
+      d: rows.map((r) =>
+        r.platform || r.agency
+          ? [r.line, r.dest, r.eta, r.live, r.delay, r.platform, r.agency]
+          : [r.line, r.dest, r.eta, r.live, r.delay],
+      ),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Nie udało się pobrać odjazdów.';
@@ -245,6 +265,7 @@ function parseColorsFromQuery(query: express.Request['query']): Partial<LedColor
     bgColor: query.bgColor !== undefined ? normalizeHexColor(query.bgColor, '#000000') : undefined,
     lineColor: query.lineColor !== undefined ? normalizeHexColor(query.lineColor, '#FFAA00') : undefined,
     destColor: query.destColor !== undefined ? normalizeHexColor(query.destColor, '#FFFFFF') : undefined,
+    carrierColor: query.carrierColor !== undefined ? normalizeHexColor(query.carrierColor, '#00D4FF') : undefined,
     liveColor: query.liveColor !== undefined ? normalizeHexColor(query.liveColor, '#00FF88') : undefined,
     schedColor: query.schedColor !== undefined ? normalizeHexColor(query.schedColor, '#FFCC44') : undefined,
     delayColor: query.delayColor !== undefined ? normalizeHexColor(query.delayColor, '#FF5555') : undefined,
