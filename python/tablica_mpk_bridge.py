@@ -63,6 +63,13 @@ def is_candidate_board(name: str | None, service_uuids: list[str] | None) -> boo
     return any(h in low for h in NAME_HINTS)
 
 
+def normalize_token(raw: str) -> str:
+    t = (raw or "").strip().strip('"').strip("'").strip()
+    if t.lower().startswith("bearer "):
+        t = t[7:].strip()
+    return "".join(t.split())
+
+
 def api_call(
     base_url: str,
     method: str,
@@ -72,10 +79,12 @@ def api_call(
     token: str = "",
 ) -> tuple[int, dict[str, str], bytes]:
     url = base_url.rstrip("/") + path
+    clean_tok = normalize_token(token)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"User-Agent": "TablicaMPK-BLEBridge/2.1", "Accept": "application/json,*/*"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = {"User-Agent": "TablicaMPK-BLEBridge/2.2", "Accept": "application/json,*/*"}
+    if clean_tok:
+        headers["Authorization"] = f"Bearer {clean_tok}"
+        headers["X-Bridge-Token"] = clean_tok
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -107,14 +116,14 @@ class DiscoveredBoard:
 
 
 class BleBridgeEngine:
-    def __init__(self, base_url_getter, token_getter, log_fn, on_update) -> None:
-        self.base_url_getter = base_url_getter
-        self.token_getter = token_getter
+    def __init__(self, initial_url: str, initial_token: str, log_fn, on_update) -> None:
         self.log = log_fn
         self.on_update = on_update
         self.boards: dict[str, DiscoveredBoard] = {}
         self.ble_clients: dict[str, Any] = {}
         self.lock = threading.Lock()
+        self._base_url = initial_url.strip()
+        self._token = normalize_token(initial_token)
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.running = False
@@ -122,6 +131,15 @@ class BleBridgeEngine:
         self.last_scan_ts = 0.0
         self.last_base_url = ""
         self.last_token = ""
+
+    def set_credentials(self, base_url: str, token: str) -> None:
+        with self.lock:
+            self._base_url = base_url.strip()
+            self._token = normalize_token(token)
+
+    def get_credentials(self) -> tuple[str, str]:
+        with self.lock:
+            return self._base_url, self._token
 
     def start(self) -> None:
         if self.running:
@@ -237,10 +255,14 @@ class BleBridgeEngine:
                 err_msg = f"Nieprawidłowa odpowiedź API dla {b.name}"
                 b.status = "Błąd odpowiedzi API"
             elif st == 401:
-                err_msg = (
-                    "HTTP 401 — brak lub nieprawidłowy token mostka. "
-                    "Skopiuj token z panelu WWW (zakładka ESP32) i wklej go w polu Token mostka."
-                )
+                tok_len = len(normalize_token(token))
+                if tok_len == 0:
+                    err_msg = "HTTP 401 — pole Token mostka jest puste. Wklej token z panelu WWW (zakładka ESP32)."
+                else:
+                    err_msg = (
+                        f"HTTP 401 — serwer odrzucił token (długość {tok_len} znaków). "
+                        "Sprawdź, czy nie ma literówki albo czy na serwerze nie został wygenerowany nowy token."
+                    )
                 b.status = "Błąd tokenu (HTTP 401)"
             elif st == 200 and "html" in ct:
                 err_msg = (
@@ -384,13 +406,12 @@ class BleBridgeEngine:
     async def _main_loop(self) -> None:
         self.log("Mostek BLE uruchomiony.")
         while not self.stop_event.is_set():
-            base = self.base_url_getter().strip()
-            token = self.token_getter().strip()
+            base, token = self.get_credentials()
             if base != self.last_base_url or token != self.last_token:
                 if self.last_base_url and base != self.last_base_url:
                     self.log(f"Zmieniono URL aplikacji na: {base}")
                 elif self.last_base_url and token != self.last_token:
-                    self.log("Zaktualizowano token mostka — ponawiam rejestrację.")
+                    self.log(f"Zaktualizowano token mostka ({len(token)} znaków) — ponawiam rejestrację.")
                 self.last_base_url = base
                 self.last_token = token
                 with self.lock:
@@ -433,19 +454,28 @@ class BridgeWindow:
         self.log_queue: queue.Queue[str] = queue.Queue()
         self.api_url_var = tk.StringVar(value=DEFAULT_API_URL)
         self.token_var = tk.StringVar(value=os.environ.get("TABLICA_MPK_TOKEN", "").strip())
+        self.show_token_var = tk.BooleanVar(value=False)
         self.state_var = tk.StringVar(
             value="Gotowy" if HAS_BLEAK else "Brak biblioteki bleak (zainstaluj: pip install bleak)"
         )
 
         self.engine = BleBridgeEngine(
-            base_url_getter=self.api_url_var.get,
-            token_getter=self.token_var.get,
+            initial_url=self.api_url_var.get(),
+            initial_token=self.token_var.get(),
             log_fn=self._enqueue_log,
             on_update=lambda: self.root.after(0, self._render_table),
         )
+        self.api_url_var.trace_add("write", lambda *_: self._sync_credentials())
+        self.token_var.trace_add("write", lambda *_: self._sync_credentials())
 
         self._build_ui()
         self._drain_logs()
+
+    def _sync_credentials(self) -> None:
+        self.engine.set_credentials(self.api_url_var.get(), self.token_var.get())
+
+    def _toggle_show_token(self) -> None:
+        self.token_entry.config(show="" if self.show_token_var.get() else "*")
 
     def _build_ui(self) -> None:
         top = ttk.Frame(self.root, padding=(12, 10, 12, 4))
@@ -459,7 +489,13 @@ class BridgeWindow:
         ttk.Label(tok_bar, text="Token mostka:").pack(side="left")
         self.token_entry = ttk.Entry(tok_bar, textvariable=self.token_var, show="*")
         self.token_entry.pack(side="left", fill="x", expand=True, padx=8)
-        ttk.Label(tok_bar, text="(zakładka ESP32 w panelu WWW)").pack(side="left")
+        ttk.Checkbutton(
+            tok_bar,
+            text="Pokaż",
+            variable=self.show_token_var,
+            command=self._toggle_show_token,
+        ).pack(side="left", padx=(0, 8))
+        ttk.Label(tok_bar, text="(zakładka ESP32)").pack(side="left")
 
         bar = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         bar.pack(fill="x")

@@ -769,12 +769,40 @@ export function Esp32Tab({
   }, [firmwareLang, origin, safeClientId, mac, boardName, showToken, deviceToken, boardPageSec]);
 
   async function copy(key: string, value: string) {
+    if (!value) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(value);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.className = 'fixed -top-96 left-0 opacity-0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, value.length);
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
+    } else {
       setCopiedKey(null);
+      if (key === 'bridgeToken') {
+        setShowToken(true);
+        setTokenMessage('Przeglądarka zablokowała schowek — kliknij „Pokaż” i skopiuj token ręcznie (Ctrl+C).');
+      }
     }
   }
 
@@ -819,7 +847,11 @@ export function Esp32Tab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <code className="flex-1 min-w-[200px] px-3 py-2 text-xs font-mono rounded-lg bg-slate-50 border border-slate-200 text-slate-900 truncate">
+          <code
+            className={`flex-1 min-w-[200px] px-3 py-2 text-xs font-mono rounded-lg bg-slate-50 border border-slate-200 text-slate-900 truncate ${
+              showToken ? 'select-all' : ''
+            }`}
+          >
             {deviceToken ? (showToken ? deviceToken : '•'.repeat(Math.min(28, deviceToken.length))) : 'Ładowanie…'}
           </code>
           <button
