@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import re
 import threading
@@ -67,10 +68,13 @@ def api_call(
     path: str,
     payload: dict[str, Any] | None = None,
     timeout: float = 12.0,
+    token: str = "",
 ) -> tuple[int, dict[str, str], bytes]:
     url = base_url.rstrip("/") + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"User-Agent": "TablicaMPK-BLEBridge/2.0", "Accept": "application/json,*/*"}
+    headers = {"User-Agent": "TablicaMPK-BLEBridge/2.1", "Accept": "application/json,*/*"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -101,8 +105,9 @@ class DiscoveredBoard:
 
 
 class BleBridgeEngine:
-    def __init__(self, base_url_getter, log_fn, on_update) -> None:
+    def __init__(self, base_url_getter, token_getter, log_fn, on_update) -> None:
         self.base_url_getter = base_url_getter
+        self.token_getter = token_getter
         self.log = log_fn
         self.on_update = on_update
         self.boards: dict[str, DiscoveredBoard] = {}
@@ -113,6 +118,7 @@ class BleBridgeEngine:
         self.scan_now_flag = False
         self.last_scan_ts = 0.0
         self.last_base_url = ""
+        self.last_token = ""
 
     def start(self) -> None:
         if self.running:
@@ -196,7 +202,7 @@ class BleBridgeEngine:
         self.log(f"Skan zakończony — znaleziono tablic: {found}")
         self.on_update()
 
-    async def _register_board(self, base: str, b: DiscoveredBoard) -> None:
+    async def _register_board(self, base: str, token: str, b: DiscoveredBoard) -> None:
         now = time.time()
         if now < b.reg_retry_ts:
             return
@@ -206,11 +212,13 @@ class BleBridgeEngine:
             "kind": "python",
             "bleMac": b.mac,
             "bleName": b.name,
-            "appVersion": "bridge-2.0",
+            "appVersion": "bridge-2.1",
             "status": b.status,
         }
         try:
-            st, hdr, raw = await asyncio.to_thread(api_call, base, "POST", "/api/clients/heartbeat", payload, 10.0)
+            st, hdr, raw = await asyncio.to_thread(
+                api_call, base, "POST", "/api/clients/heartbeat", payload, 10.0, token
+            )
             ct = (hdr.get("Content-Type") or hdr.get("content-type") or "").lower()
             if st == 200 and "json" in ct:
                 parsed = json.loads(raw.decode("utf-8", "replace"))
@@ -225,6 +233,12 @@ class BleBridgeEngine:
                     return
                 err_msg = f"Nieprawidłowa odpowiedź API dla {b.name}"
                 b.status = "Błąd odpowiedzi API"
+            elif st == 401:
+                err_msg = (
+                    "HTTP 401 — brak lub nieprawidłowy token mostka. "
+                    "Skopiuj token z panelu WWW (zakładka ESP32) i wklej go w polu Token mostka."
+                )
+                b.status = "Błąd tokenu (HTTP 401)"
             elif st == 200 and "html" in ct:
                 err_msg = (
                     "Serwer zwrócił stronę HTML zamiast API JSON — ten URL prawdopodobnie wymaga logowania "
@@ -249,9 +263,9 @@ class BleBridgeEngine:
             b.last_reg_error = err_msg
             self.log(err_msg)
 
-    async def _sync_one_board(self, base: str, b: DiscoveredBoard) -> None:
+    async def _sync_one_board(self, base: str, token: str, b: DiscoveredBoard) -> None:
         if not b.registered:
-            await self._register_board(base, b)
+            await self._register_board(base, token, b)
             if not b.registered:
                 return
 
@@ -271,11 +285,24 @@ class BleBridgeEngine:
         })
         try:
             st, hdr, pkt = await asyncio.to_thread(
-                api_call, base, "GET", f"/api/clients/{urllib.parse.quote(b.client_id)}/packet?{qs}", None, 12.0
+                api_call,
+                base,
+                "GET",
+                f"/api/clients/{urllib.parse.quote(b.client_id)}/packet?{qs}",
+                None,
+                12.0,
+                token,
             )
         except Exception as exc:
             b.status = f"Błąd API: {str(exc)[:28]}"
             b.next_send_ts = now + 5
+            return
+
+        if st == 401:
+            b.registered = False
+            b.reg_retry_ts = now + 6.0
+            b.status = "Błąd tokenu (HTTP 401)"
+            self.log("HTTP 401 podczas pobierania klatki — sprawdź Token mostka.")
             return
 
         if st != 200 or len(pkt) <= 15:
@@ -309,10 +336,14 @@ class BleBridgeEngine:
         self.log("Mostek BLE uruchomiony.")
         while not self.stop_event.is_set():
             base = self.base_url_getter().strip()
-            if base != self.last_base_url:
-                if self.last_base_url:
+            token = self.token_getter().strip()
+            if base != self.last_base_url or token != self.last_token:
+                if self.last_base_url and base != self.last_base_url:
                     self.log(f"Zmieniono URL aplikacji na: {base}")
+                elif self.last_base_url and token != self.last_token:
+                    self.log("Zaktualizowano token mostka — ponawiam rejestrację.")
                 self.last_base_url = base
+                self.last_token = token
                 with self.lock:
                     for brd in self.boards.values():
                         brd.registered = False
@@ -332,7 +363,7 @@ class BleBridgeEngine:
                 for board in snapshot:
                     if self.stop_event.is_set():
                         break
-                    await self._sync_one_board(base, board)
+                    await self._sync_one_board(base, token, board)
                 self.on_update()
 
             await asyncio.sleep(0.5)
@@ -350,12 +381,14 @@ class BridgeWindow:
 
         self.log_queue: queue.Queue[str] = queue.Queue()
         self.api_url_var = tk.StringVar(value=DEFAULT_API_URL)
+        self.token_var = tk.StringVar(value=os.environ.get("TABLICA_MPK_TOKEN", "").strip())
         self.state_var = tk.StringVar(
             value="Gotowy" if HAS_BLEAK else "Brak biblioteki bleak (zainstaluj: pip install bleak)"
         )
 
         self.engine = BleBridgeEngine(
             base_url_getter=self.api_url_var.get,
+            token_getter=self.token_var.get,
             log_fn=self._enqueue_log,
             on_update=lambda: self.root.after(0, self._render_table),
         )
@@ -364,11 +397,18 @@ class BridgeWindow:
         self._drain_logs()
 
     def _build_ui(self) -> None:
-        top = ttk.Frame(self.root, padding=(12, 10))
+        top = ttk.Frame(self.root, padding=(12, 10, 12, 4))
         top.pack(fill="x")
         ttk.Label(top, text="URL aplikacji webowej:").pack(side="left")
         ttk.Entry(top, textvariable=self.api_url_var).pack(side="left", fill="x", expand=True, padx=8)
         ttk.Button(top, text="Otwórz panel WWW", command=self._open_web).pack(side="left")
+
+        tok_bar = ttk.Frame(self.root, padding=(12, 0, 12, 8))
+        tok_bar.pack(fill="x")
+        ttk.Label(tok_bar, text="Token mostka:").pack(side="left")
+        self.token_entry = ttk.Entry(tok_bar, textvariable=self.token_var, show="*")
+        self.token_entry.pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Label(tok_bar, text="(zakładka ESP32 w panelu WWW)").pack(side="left")
 
         bar = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         bar.pack(fill="x")

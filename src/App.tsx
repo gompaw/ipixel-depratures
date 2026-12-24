@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookmarkPlus, Download, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Download, LogOut, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { LedMatrixPreview } from './components/LedMatrixPreview';
 import { HtmlBoardTab } from './components/HtmlBoardTab';
 import { BleApiTab } from './components/BleApiTab';
 import { Esp32Tab } from './components/Esp32Tab';
+import { AuthGate } from './components/AuthGate';
 import type {
   ActiveTab,
   BoardPreset,
@@ -89,7 +90,89 @@ function loadSavedPresets(): BoardPreset[] {
   }
 }
 
+interface DashboardAppProps {
+  authToken: string;
+  envPassword: boolean;
+  onLogout: () => void;
+  onUnauthorized: () => void;
+}
+
 export default function App() {
+  const [authChecking, setAuthChecking] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [envPassword, setEnvPassword] = useState(false);
+  const [authToken, setAuthToken] = useState('');
+
+  const checkAuthStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/status', { cache: 'no-store' });
+      const data = (await resp.json()) as { needsSetup?: boolean; envPassword?: boolean };
+      setNeedsSetup(Boolean(data.needsSetup));
+      setEnvPassword(Boolean(data.envPassword));
+    } catch {
+      // keep existing state on transient failure
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  async function handleLogout() {
+    const tokenToRevoke = authToken;
+    setAuthToken('');
+    try {
+      if (tokenToRevoke) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tokenToRevoke}` },
+        });
+      }
+    } catch {
+      // ignore network errors on logout
+    }
+    checkAuthStatus();
+  }
+
+  function handleUnauthorized() {
+    setAuthToken('');
+    checkAuthStatus();
+  }
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#F4F5F7] text-slate-600 flex items-center justify-center text-sm">
+        Ładowanie panelu…
+      </div>
+    );
+  }
+
+  if (!authToken) {
+    return (
+      <AuthGate
+        needsSetup={needsSetup}
+        onAuthenticated={(token, isEnv) => {
+          setNeedsSetup(false);
+          setEnvPassword(isEnv);
+          setAuthToken(token);
+        }}
+      />
+    );
+  }
+
+  return (
+    <DashboardApp
+      authToken={authToken}
+      envPassword={envPassword}
+      onLogout={handleLogout}
+      onUnauthorized={handleUnauthorized}
+    />
+  );
+}
+
+function DashboardApp({ authToken, envPassword, onLogout, onUnauthorized }: DashboardAppProps) {
   const [activeTab, setActiveTab] = useState<ActiveTab>('config');
 
   const [cities, setCities] = useState<CityInfo[]>([]);
@@ -385,21 +468,32 @@ export default function App() {
             </button>
           </nav>
 
-          <a
-            href={selectedStopIds.length > 0 ? boardDownloadUrl : undefined}
-            download={selectedStopIds.length > 0 ? true : undefined}
-            onClick={(e) => {
-              if (selectedStopIds.length === 0) e.preventDefault();
-            }}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-              selectedStopIds.length > 0
-                ? 'bg-slate-900 text-white hover:bg-slate-800'
-                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-            }`}
-          >
-            <Download className="w-3.5 h-3.5" />
-            Pobierz HTML
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={selectedStopIds.length > 0 ? boardDownloadUrl : undefined}
+              download={selectedStopIds.length > 0 ? true : undefined}
+              onClick={(e) => {
+                if (selectedStopIds.length === 0) e.preventDefault();
+              }}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                selectedStopIds.length > 0
+                  ? 'bg-slate-900 text-white hover:bg-slate-800'
+                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Pobierz HTML
+            </a>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="Wyloguj z panelu"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Wyloguj
+            </button>
+          </div>
         </div>
       </header>
 
@@ -808,6 +902,9 @@ export default function App() {
 
           {activeTab === 'esp32' && (
             <Esp32Tab
+              authToken={authToken}
+              envPassword={envPassword}
+              onUnauthorized={onUnauthorized}
               city={city}
               stopIds={selectedStopIds}
               selectedLines={selectedLines}

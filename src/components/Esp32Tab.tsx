@@ -6,6 +6,9 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   RefreshCw,
   Save,
   Search,
@@ -14,6 +17,9 @@ import {
 import type { CityInfo, StopItem } from '../types';
 
 interface Esp32TabProps {
+  authToken: string;
+  envPassword: boolean;
+  onUnauthorized: () => void;
   city: string;
   stopIds: string[];
   selectedLines: string[];
@@ -111,6 +117,7 @@ function buildArduinoSketch(opts: {
   clientId: string;
   mac: string;
   deviceName: string;
+  deviceToken: string;
   fallbackPageSec: number;
 }): string {
   const isHttps = opts.baseUrl.toLowerCase().startsWith('https://');
@@ -118,6 +125,7 @@ function buildArduinoSketch(opts: {
   const safeId = escapeQuoted(opts.clientId || 'esp32-tablica-1');
   const macLower = escapeQuoted(opts.mac.toLowerCase());
   const safeName = escapeQuoted(opts.deviceName || 'LED_BLE');
+  const safeToken = escapeQuoted(opts.deviceToken || 'WKLEJ_TOKEN_MOSTKA');
   const fallbackMs = Math.max(3, opts.fallbackPageSec) * 1000;
 
   return `// Tablica MPK -> ESP32 Mostek Zarządzany przez API (${safeName})
@@ -133,6 +141,7 @@ const char* WIFI_SSID = "TWOJA_SIEC_WIFI";
 const char* WIFI_PASS = "HASLO_WIFI";
 
 const char* SERVER_BASE = "${safeBase}";
+const char* BRIDGE_TOKEN = "${safeToken}";
 const char* CLIENT_ID   = "${safeId}";
 const char* CLIENT_NAME = "${safeName}";
 const char* LED_MAC_ADDR = "${macLower}";
@@ -204,6 +213,7 @@ ${isHttps ? `  WiFiClientSecure client;
   client.setInsecure();
   if (!http.begin(client, url)) return;` : `  if (!http.begin(url)) return;`}
 
+  http.addHeader("Authorization", String("Bearer ") + BRIDGE_TOKEN);
   const char* headers[] = { "X-Page-Count", "X-Page-Sec", "X-Format", "X-Frame-Count" };
   http.collectHeaders(headers, 4);
   http.setTimeout(10000);
@@ -265,12 +275,14 @@ function buildMicroPythonScript(opts: {
   clientId: string;
   mac: string;
   deviceName: string;
+  deviceToken: string;
   fallbackPageSec: number;
 }): string {
   const safeBase = escapeQuoted(opts.baseUrl.replace(/\/$/, ''));
   const safeId = escapeQuoted(opts.clientId || 'esp32-tablica-1');
   const macClean = opts.mac.replace(/[^0-9a-fA-F]/g, '').toLowerCase() || 'd43e4be80454';
   const safeName = escapeQuoted(opts.deviceName || 'LED_BLE');
+  const safeToken = escapeQuoted(opts.deviceToken || 'WKLEJ_TOKEN_MOSTKA');
   const intervalSec = Math.max(3, opts.fallbackPageSec);
 
   return `# Tablica MPK -> ESP32 (MicroPython) Mostek Zarządzany przez API (${safeName})
@@ -280,6 +292,7 @@ from micropython import const
 WIFI_SSID = "TWOJA_SIEC_WIFI"
 WIFI_PASS = "HASLO_WIFI"
 SERVER_BASE = "${safeBase}"
+BRIDGE_TOKEN = "${safeToken}"
 CLIENT_ID = "${safeId}"
 CLIENT_NAME = "${safeName}"
 LED_MAC = bytes.fromhex("${macClean}")
@@ -345,7 +358,10 @@ def main():
     page, page_count, interval_s = 0, 1, PAGE_INTERVAL_S
     while True:
         try:
-            r = urequests.get(f"{SERVER_BASE}/api/clients/{CLIENT_ID}/packet?page={page}&kind=esp32&bleName={CLIENT_NAME}")
+            r = urequests.get(
+                f"{SERVER_BASE}/api/clients/{CLIENT_ID}/packet?page={page}&kind=esp32&bleName={CLIENT_NAME}",
+                headers={"Authorization": "Bearer " + BRIDGE_TOKEN},
+            )
             if r.status_code == 200:
                 if hasattr(r, "headers"):
                     if r.headers.get("X-Page-Count"): page_count = max(1, int(r.headers["X-Page-Count"]))
@@ -362,6 +378,9 @@ main()
 }
 
 export function Esp32Tab({
+  authToken,
+  envPassword,
+  onUnauthorized,
   city,
   stopIds,
   selectedLines,
@@ -373,6 +392,18 @@ export function Esp32Tab({
   const [clients, setClients] = useState<ConnectedClient[]>([]);
   const [clientsBusy, setClientsBusy] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+
+  // Token mostka i zmiana hasła administratora
+  const [deviceToken, setDeviceToken] = useState('');
+  const [envDeviceToken, setEnvDeviceToken] = useState(false);
+  const [showToken, setShowToken] = useState(false);
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenMessage, setTokenMessage] = useState('');
+  const [showPwdForm, setShowPwdForm] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [pwdMessage, setPwdMessage] = useState('');
+  const [pwdBusy, setPwdBusy] = useState(false);
 
   // Stan edytora wybranej tablicy (albo nowej)
   const [selectedClientId, setSelectedClientId] = useState('esp32-salon');
@@ -433,22 +464,51 @@ export function Esp32Tab({
       .catch(() => {});
   }, []);
 
+  const authHeaders = useMemo(
+    () => ({ Authorization: `Bearer ${authToken}` }),
+    [authToken],
+  );
+
+  const loadDeviceToken = useCallback(async () => {
+    try {
+      const r = await fetch('/api/auth/device-token', {
+        cache: 'no-store',
+        headers: authHeaders,
+      });
+      if (r.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!r.ok) return;
+      const d = (await r.json()) as { deviceToken?: string; envDeviceToken?: boolean };
+      if (typeof d.deviceToken === 'string') setDeviceToken(d.deviceToken);
+      setEnvDeviceToken(Boolean(d.envDeviceToken));
+    } catch {
+      // ignore transient errors
+    }
+  }, [authHeaders, onUnauthorized]);
+
   const loadClients = useCallback(async () => {
     try {
-      const r = await fetch('/api/clients', { cache: 'no-store' });
+      const r = await fetch('/api/clients', { cache: 'no-store', headers: authHeaders });
+      if (r.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!r.ok) return;
       const d = (await r.json()) as { clients?: ConnectedClient[] };
       if (Array.isArray(d.clients)) setClients(d.clients);
     } catch {
       // ignore transient errors
     }
-  }, []);
+  }, [authHeaders, onUnauthorized]);
 
   useEffect(() => {
+    loadDeviceToken();
     loadClients();
     const timer = window.setInterval(loadClients, 4000);
     return () => window.clearInterval(timer);
-  }, [loadClients]);
+  }, [loadDeviceToken, loadClients]);
 
   const previewQuery = useMemo(() => {
     const q = new URLSearchParams({
@@ -589,7 +649,7 @@ export function Esp32Tab({
     try {
       const resp = await fetch(`/api/clients/${encodeURIComponent(safeClientId)}/config`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           name: boardName.trim() || safeClientId,
           bleMac: mac,
@@ -611,6 +671,10 @@ export function Esp32Tab({
           },
         }),
       });
+      if (resp.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       await loadClients();
       setSaveMessage(`Zapisano ustawienia dla tablicy „${safeClientId}”. Mostek pobierze je przy kolejnej zmianie strony.`);
@@ -625,10 +689,70 @@ export function Esp32Tab({
   async function removeClient(id: string) {
     setClientsBusy(true);
     try {
-      await fetch(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const resp = await fetch(`/api/clients/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+      if (resp.status === 401) {
+        onUnauthorized();
+        return;
+      }
       await loadClients();
     } finally {
       setClientsBusy(false);
+    }
+  }
+
+  async function rotateBridgeToken() {
+    setTokenBusy(true);
+    setTokenMessage('');
+    try {
+      const resp = await fetch('/api/auth/device-token/rotate', {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      if (resp.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const d = (await resp.json().catch(() => ({}))) as { deviceToken?: string; error?: string };
+      if (!resp.ok || !d.deviceToken) {
+        setTokenMessage(d.error || 'Nie udało się zmienić tokenu.');
+        return;
+      }
+      setDeviceToken(d.deviceToken);
+      setShowToken(true);
+      setTokenMessage('Wygenerowano nowy token mostka — zaktualizuj go w mostku PC i ESP32.');
+    } finally {
+      setTokenBusy(false);
+    }
+  }
+
+  async function submitPasswordChange() {
+    setPwdMessage('');
+    if (newPwd.length < 8) {
+      setPwdMessage('Nowe hasło musi mieć co najmniej 8 znaków.');
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      const resp = await fetch('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd }),
+      });
+      const d = (await resp.json().catch(() => ({}))) as { error?: string };
+      if (!resp.ok) {
+        setPwdMessage(d.error || `Błąd zmiany hasła (HTTP ${resp.status}).`);
+        return;
+      }
+      setCurrentPwd('');
+      setNewPwd('');
+      setShowPwdForm(false);
+      setPwdMessage('Hasło administratora zostało zmienione.');
+      window.setTimeout(() => setPwdMessage(''), 4000);
+    } finally {
+      setPwdBusy(false);
     }
   }
 
@@ -638,10 +762,11 @@ export function Esp32Tab({
       clientId: safeClientId,
       mac: sanitizeMac(mac) || 'D4:3E:4B:E8:04:54',
       deviceName: sanitizeDeviceName(boardName) || 'LED_BLE_4BE80454',
+      deviceToken: showToken ? deviceToken : '',
       fallbackPageSec: boardPageSec,
     };
     return firmwareLang === 'arduino' ? buildArduinoSketch(opts) : buildMicroPythonScript(opts);
-  }, [firmwareLang, origin, safeClientId, mac, boardName, boardPageSec]);
+  }, [firmwareLang, origin, safeClientId, mac, boardName, showToken, deviceToken, boardPageSec]);
 
   async function copy(key: string, value: string) {
     try {
@@ -668,6 +793,105 @@ export function Esp32Tab({
 
   return (
     <div className="space-y-5">
+      <section className="rounded-xl bg-white border border-slate-200 p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-amber-600" />
+              Token dostępu dla mostka BLE i ESP32
+            </h2>
+            <p className="text-xs text-slate-500">
+              Wklej ten token w polu <strong>Token mostka</strong> w programie Windows lub w szkicu ESP32 (nagłówek <code className="font-mono">Authorization: Bearer</code>). Nie daje on dostępu do panelu administratora.
+            </p>
+          </div>
+          {!envPassword && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowPwdForm((v) => !v);
+                setPwdMessage('');
+              }}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {showPwdForm ? 'Anuluj zmianę hasła' : 'Zmień hasło panelu'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="flex-1 min-w-[200px] px-3 py-2 text-xs font-mono rounded-lg bg-slate-50 border border-slate-200 text-slate-900 truncate">
+            {deviceToken ? (showToken ? deviceToken : '•'.repeat(Math.min(28, deviceToken.length))) : 'Ładowanie…'}
+          </code>
+          <button
+            type="button"
+            onClick={() => setShowToken((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            {showToken ? 'Ukryj' : 'Pokaż'}
+          </button>
+          <button
+            type="button"
+            onClick={() => copy('bridgeToken', deviceToken)}
+            disabled={!deviceToken}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+          >
+            {copiedKey === 'bridgeToken' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedKey === 'bridgeToken' ? 'Skopiowano' : 'Kopiuj token'}
+          </button>
+          {!envDeviceToken && (
+            <button
+              type="button"
+              onClick={rotateBridgeToken}
+              disabled={tokenBusy}
+              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              Wygeneruj nowy
+            </button>
+          )}
+        </div>
+
+        {(tokenMessage || envDeviceToken) && (
+          <p className="text-xs text-slate-600">
+            {tokenMessage || 'Token jest ustawiony przez zmienną środowiskową BRIDGE_TOKEN.'}
+          </p>
+        )}
+
+        {showPwdForm && !envPassword && (
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-end gap-3">
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-slate-600">Obecne hasło</span>
+              <input
+                type="password"
+                value={currentPwd}
+                onChange={(e) => setCurrentPwd(e.target.value)}
+                autoComplete="current-password"
+                className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 focus:border-amber-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-slate-600">Nowe hasło (min. 8 znaków)</span>
+              <input
+                type="password"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                autoComplete="new-password"
+                className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 focus:border-amber-500 focus:outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={submitPasswordChange}
+              disabled={pwdBusy}
+              className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+            >
+              {pwdBusy ? 'Zapisuję…' : 'Zapisz hasło'}
+            </button>
+          </div>
+        )}
+        {pwdMessage && <p className="text-xs font-medium text-slate-700">{pwdMessage}</p>}
+      </section>
+
       <section className="rounded-xl bg-white border border-slate-200 p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>

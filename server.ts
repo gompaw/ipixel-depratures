@@ -29,6 +29,25 @@ import {
   touchClient,
   updateClientConfig,
 } from './server/clients.ts';
+import {
+  changeAdminPassword,
+  checkLoginRateLimit,
+  clearAllSessionsExcept,
+  clearLoginFailures,
+  createSession,
+  extractBearerToken,
+  getDeviceToken,
+  isEnvDeviceTokenConfigured,
+  isEnvPasswordConfigured,
+  isSetupRequired,
+  recordLoginFailure,
+  revokeSession,
+  rotateDeviceToken,
+  setupFirstAdminPassword,
+  verifyAdminPassword,
+  verifyDeviceToken,
+  verifySession,
+} from './server/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,8 +83,40 @@ function allowReadOnlyCors(_req: express.Request, res: express.Response, next: e
   next();
 }
 
-app.options('/api/*', allowReadOnlyCors, (_req, res) => {
-  res.status(204).end();
+function noStorePrivate(_req: express.Request, res: express.Response, next: express.NextFunction) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+}
+
+function getAuthTokenFromReq(req: express.Request): string {
+  return extractBearerToken(req.get('authorization'), req.get('x-bridge-token'));
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const token = getAuthTokenFromReq(req);
+  if (!verifySession(token)) {
+    res.status(401).json({ error: 'Wymagane zalogowanie do panelu.' });
+    return;
+  }
+  next();
+}
+
+function requireDeviceOrAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const token = getAuthTokenFromReq(req);
+  if (verifySession(token) || verifyDeviceToken(token)) {
+    next();
+    return;
+  }
+  res.status(401).json({ error: 'Wymagany poprawny token mostka lub sesja administratora.' });
+}
+
+app.options('/api/*', (req, res, next) => {
+  if (req.path.startsWith('/api/auth') || req.path.startsWith('/api/clients')) {
+    res.status(204).end();
+    return;
+  }
+  allowReadOnlyCors(req, res, () => res.status(204).end());
 });
 
 app.get('/api/cities', allowReadOnlyCors, (_req, res) => {
@@ -341,7 +392,7 @@ app.get('/api/esp32/packet', allowReadOnlyCors, async (req, res) => {
 });
 
 // ==============================================================================
-// REJESTR KLIENTÓW (ESP32 + MOSTKI WINDOWS PYTHON) I ZDALNA KONFIGURACJA
+// AUTORYZACJA PANELU I TOKEN MOSTKA (ESP32 / PYTHON)
 // ==============================================================================
 function clientIp(req: express.Request): string {
   const fwd = req.get('x-forwarded-for');
@@ -349,11 +400,110 @@ function clientIp(req: express.Request): string {
   return req.ip || req.socket.remoteAddress || '';
 }
 
-app.get('/api/clients', allowReadOnlyCors, (_req, res) => {
+app.get('/api/auth/status', noStorePrivate, (req, res) => {
+  const token = getAuthTokenFromReq(req);
+  res.json({
+    needsSetup: isSetupRequired(),
+    authenticated: verifySession(token),
+    envPassword: isEnvPasswordConfigured(),
+    envDeviceToken: isEnvDeviceTokenConfigured(),
+  });
+});
+
+app.post('/api/auth/setup', noStorePrivate, (req, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const password = typeof body.password === 'string' ? body.password : '';
+  const result = setupFirstAdminPassword(password);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  const session = createSession();
+  res.json({
+    ok: true,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    envPassword: isEnvPasswordConfigured(),
+    envDeviceToken: isEnvDeviceTokenConfigured(),
+  });
+});
+
+app.post('/api/auth/login', noStorePrivate, (req, res) => {
+  if (isSetupRequired()) {
+    res.status(409).json({ error: 'Najpierw ustaw hasło administratora.', needsSetup: true });
+    return;
+  }
+  const ip = clientIp(req);
+  const limit = checkLoginRateLimit(ip);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(limit.retryAfterSec));
+    res.status(429).json({ error: `Zbyt wiele prób logowania. Spróbuj ponownie za ${limit.retryAfterSec} s.` });
+    return;
+  }
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!verifyAdminPassword(password)) {
+    recordLoginFailure(ip);
+    res.status(401).json({ error: 'Nieprawidłowe hasło.' });
+    return;
+  }
+  clearLoginFailures(ip);
+  const session = createSession();
+  res.json({
+    ok: true,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    envPassword: isEnvPasswordConfigured(),
+    envDeviceToken: isEnvDeviceTokenConfigured(),
+  });
+});
+
+app.post('/api/auth/logout', noStorePrivate, (req, res) => {
+  revokeSession(getAuthTokenFromReq(req));
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/password', noStorePrivate, requireAdmin, (req, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  const result = changeAdminPassword(currentPassword, newPassword);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  clearAllSessionsExcept(getAuthTokenFromReq(req));
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/device-token', noStorePrivate, requireAdmin, (_req, res) => {
+  res.json({
+    deviceToken: getDeviceToken(),
+    envDeviceToken: isEnvDeviceTokenConfigured(),
+  });
+});
+
+app.post('/api/auth/device-token/rotate', noStorePrivate, requireAdmin, (_req, res) => {
+  const result = rotateDeviceToken();
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({
+    ok: true,
+    deviceToken: result.deviceToken,
+    envDeviceToken: isEnvDeviceTokenConfigured(),
+  });
+});
+
+// ==============================================================================
+// REJESTR KLIENTÓW (ESP32 + MOSTKI WINDOWS PYTHON) I ZDALNA KONFIGURACJA
+// ==============================================================================
+app.get('/api/clients', noStorePrivate, requireAdmin, (_req, res) => {
   res.json({ clients: listClients(), serverTime: Math.floor(Date.now() / 1000) });
 });
 
-app.post('/api/clients/heartbeat', allowReadOnlyCors, (req, res) => {
+app.post('/api/clients/heartbeat', noStorePrivate, requireDeviceOrAdmin, (req, res) => {
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
   const id = sanitizeClientId(body.id);
   if (!id) {
@@ -385,7 +535,7 @@ app.post('/api/clients/heartbeat', allowReadOnlyCors, (req, res) => {
   }
 });
 
-app.get('/api/clients/:id', allowReadOnlyCors, (req, res) => {
+app.get('/api/clients/:id', noStorePrivate, requireAdmin, (req, res) => {
   const client = getClient(req.params.id);
   if (!client) {
     res.status(404).json({ error: 'Nie znaleziono klienta.' });
@@ -394,7 +544,7 @@ app.get('/api/clients/:id', allowReadOnlyCors, (req, res) => {
   res.json(client);
 });
 
-app.get('/api/clients/:id/config', allowReadOnlyCors, (req, res) => {
+app.get('/api/clients/:id/config', noStorePrivate, requireDeviceOrAdmin, (req, res) => {
   const id = sanitizeClientId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'Nieprawidłowy identyfikator klienta.' });
@@ -441,10 +591,10 @@ function handleSaveClientConfig(req: express.Request, res: express.Response) {
   }
 }
 
-app.put('/api/clients/:id/config', allowReadOnlyCors, handleSaveClientConfig);
-app.post('/api/clients/:id/config', allowReadOnlyCors, handleSaveClientConfig);
+app.put('/api/clients/:id/config', noStorePrivate, requireAdmin, handleSaveClientConfig);
+app.post('/api/clients/:id/config', noStorePrivate, requireAdmin, handleSaveClientConfig);
 
-app.delete('/api/clients/:id', allowReadOnlyCors, (req, res) => {
+app.delete('/api/clients/:id', noStorePrivate, requireAdmin, (req, res) => {
   const ok = deleteClient(req.params.id);
   if (!ok) {
     res.status(404).json({ error: 'Nie znaleziono klienta.' });
@@ -453,7 +603,7 @@ app.delete('/api/clients/:id', allowReadOnlyCors, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/clients/:id/preview', allowReadOnlyCors, async (req, res) => {
+app.get('/api/clients/:id/preview', noStorePrivate, requireAdmin, async (req, res) => {
   const client = getClient(req.params.id);
   if (!client) {
     res.status(404).json({ error: 'Nie znaleziono klienta.' });
@@ -491,7 +641,7 @@ app.get('/api/clients/:id/preview', allowReadOnlyCors, async (req, res) => {
   }
 });
 
-app.get('/api/clients/:id/packet', allowReadOnlyCors, async (req, res) => {
+app.get('/api/clients/:id/packet', noStorePrivate, requireDeviceOrAdmin, async (req, res) => {
   const id = sanitizeClientId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'Nieprawidłowy identyfikator klienta.' });
