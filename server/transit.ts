@@ -145,7 +145,7 @@ const POLISH_CHAR_MAP: Record<string, string> = {
 const SAFE_CITY_RE = /^[a-zA-Z0-9-]{2,40}$/;
 const SAFE_STOP_ID_RE = /^[a-zA-Z0-9:_-]{1,120}$/;
 
-const USER_AGENT = 'TablicaMPK-Web/1.0';
+const USER_AGENT = 'ipixel-depratures-Web/1.0';
 const STOPS_CACHE_TTL_MS = 30 * 60 * 1000;
 const DEPS_CACHE_TTL_MS = 10 * 1000;
 

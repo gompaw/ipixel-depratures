@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Tablica MPK — samodzielny serwer HTTP w czystym Pythonie (bez pip install!).
+ipixel-depratures — samodzielny serwer HTTP w czystym Pythonie (bez pip install!).
 
 Uruchomienie:
-    python3 tablica_mpk.py                  # http://0.0.0.0:8080
-    python3 tablica_mpk.py --port 5000      # własny port
+    python3 ipixel-depratures.py                  # http://0.0.0.0:8080
+    python3 ipixel-depratures.py --port 5000      # własny port
 
 Obsługuje:
   - 42 miasta Polski (api.zbiorkom.live + rozklady.lodz.pl num:/id: + fallback kiedyprzyjedzie.pl)
@@ -140,7 +140,7 @@ SAFE_CITY_RE = re.compile(r"^[a-zA-Z0-9-]{2,40}$")
 SAFE_STOP_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,120}$")
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
-USER_AGENT = "TablicaMPK-Python/1.0"
+USER_AGENT = "ipixel-depratures-Python/1.0"
 STOPS_CACHE_TTL_S = 30 * 60
 DEPS_CACHE_TTL_S = 10
 
@@ -1062,7 +1062,7 @@ def render_index_html() -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Tablica MPK (Python)</title>
+  <title>ipixel-depratures (Python)</title>
   <style>
     body {{ font-family: system-ui, sans-serif; background: #f4f5f7; color: #111827; margin: 0; padding: 24px; }}
     .wrap {{ max-width: 900px; margin: 0 auto; display: grid; gap: 16px; }}
@@ -1082,7 +1082,7 @@ def render_index_html() -> str:
 <body>
   <div class="wrap">
     <div class="card">
-      <h1>Tablica MPK — lokalny serwer Python</h1>
+      <h1>ipixel-depratures — lokalny serwer Python</h1>
       <p style="margin:0;color:#64748b;font-size:0.88rem">Ten plik wystawia te same endpointy HTML, API BLE i pakiety PNG/GIF dla ESP32 po lokalnym HTTP.</p>
       <div class="grid" style="margin-top:14px">
         <label>Miasto<select id="city">{options}</select></label>
@@ -1403,13 +1403,13 @@ class TablicaHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Tablica MPK — samodzielny serwer HTTP w Pythonie")
+    parser = argparse.ArgumentParser(description="ipixel-depratures — samodzielny serwer HTTP w Pythonie")
     parser.add_argument("--host", default="0.0.0.0", help="Adres nasłuchiwania (domyślnie 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8080, help="Port HTTP (domyślnie 8080)")
     args = parser.parse_args()
 
     server = ThreadingHTTPServer((args.host, args.port), TablicaHandler)
-    print(f"Tablica MPK (Python) działa pod adresem http://localhost:{args.port}")
+    print(f"ipixel-depratures (Python) działa pod adresem http://localhost:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

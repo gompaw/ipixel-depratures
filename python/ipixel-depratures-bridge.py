@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tablica MPK — lekki mostek BLE dla Windows.
+ipixel-depratures — lekki mostek BLE dla Windows.
 
 Zadanie tego programu jest tylko jedno:
   1. Skanować dostępne w zasięgu Bluetooth tablice LED (iPixel Color / LED_BLE_*).
@@ -13,7 +13,7 @@ Wymagania na Windows:
     pip install bleak
 
 Uruchomienie:
-    python tablica_mpk_bridge.py
+    python ipixel-depratures-bridge.py
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def api_call(
     url = base_url.rstrip("/") + path
     clean_tok = normalize_token(token)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"User-Agent": "TablicaMPK-BLEBridge/2.2", "Accept": "application/json,*/*"}
+    headers = {"User-Agent": "ipixel-depratures-BLEBridge/2.2", "Accept": "application/json,*/*"}
     if clean_tok:
         headers["Authorization"] = f"Bearer {clean_tok}"
         headers["X-Bridge-Token"] = clean_tok
@@ -447,13 +447,15 @@ class BleBridgeEngine:
 class BridgeWindow:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Tablica MPK — Mostek BLE dla Windows")
+        self.root.title("ipixel-depratures — Mostek BLE dla Windows")
         self.root.geometry("860x500")
         self.root.minsize(700, 400)
 
         self.log_queue: queue.Queue[str] = queue.Queue()
         self.api_url_var = tk.StringVar(value=DEFAULT_API_URL)
-        self.token_var = tk.StringVar(value=os.environ.get("TABLICA_MPK_TOKEN", "").strip())
+        self.token_var = tk.StringVar(
+            value=(os.environ.get("IPIXEL_DEPRATURES_TOKEN") or os.environ.get("TABLICA_MPK_TOKEN") or "").strip()
+        )
         self.show_token_var = tk.BooleanVar(value=False)
         self.state_var = tk.StringVar(
             value="Gotowy" if HAS_BLEAK else "Brak biblioteki bleak (zainstaluj: pip install bleak)"

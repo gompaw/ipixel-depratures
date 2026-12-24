@@ -64,7 +64,7 @@ export function AuthGate({ needsSetup, onAuthenticated }: AuthGateProps) {
           <div className="w-10 h-10 rounded-lg bg-slate-900 text-amber-400 flex items-center justify-center">
             <Lock className="w-5 h-5" />
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Tablica MPK</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">ipixel-depratures</h1>
           <p className="text-sm text-slate-600">
             {needsSetup
               ? 'Pierwsze uruchomienie — ustaw hasło administratora panelu (min. 8 znaków).'

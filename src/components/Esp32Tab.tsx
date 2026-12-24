@@ -131,7 +131,7 @@ function buildArduinoSketch(opts: {
   const safeToken = escapeQuoted(opts.deviceToken || 'WKLEJ_TOKEN_MOSTKA');
   const fallbackMs = Math.max(3, opts.fallbackPageSec) * 1000;
 
-  return `// Tablica MPK -> ESP32 Mostek Zarządzany przez API (${safeName})
+  return `// ipixel-depratures -> ESP32 Mostek Zarządzany przez API (${safeName})
 // Płytka automatycznie rejestruje się w aplikacji webowej, skąd konfigurujesz
 // miasto / pociągi PKP, przystanki, linie, kolory, prędkość scrolla i czas stron.
 // Protokół: iPixel Color (PNG 0x0002 / GIF 0x0003, charakterystyka ${BLE_WRITE_UUID})
@@ -212,7 +212,7 @@ void fetchAndDisplayPage(int page) {
   HTTPClient http;
 ${isHttps ? `  WiFiClientSecure client;
   // Do szybkiego startu HTTPS. W stałej instalacji użyj client.setCACert(ROOT_CA)
-  // albo lokalnego serwera HTTP (tablica_mpk.py) w sieci domowej.
+  // albo lokalnego serwera HTTP (ipixel-depratures.py) w sieci domowej.
   client.setInsecure();
   if (!http.begin(client, url)) return;` : `  if (!http.begin(url)) return;`}
 
@@ -255,7 +255,7 @@ ${isHttps ? `  WiFiClientSecure client;
 
 void setup() {
   Serial.begin(115200);
-  BLEDevice::init("ESP32_MPK_LED");
+  BLEDevice::init("IPIXEL_DEPRATURES_LED");
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   while (WiFi.status() != WL_CONNECTED) delay(400);
@@ -288,7 +288,7 @@ function buildMicroPythonScript(opts: {
   const safeToken = escapeQuoted(opts.deviceToken || 'WKLEJ_TOKEN_MOSTKA');
   const intervalSec = Math.max(3, opts.fallbackPageSec);
 
-  return `# Tablica MPK -> ESP32 (MicroPython) Mostek Zarządzany przez API (${safeName})
+  return `# ipixel-depratures -> ESP32 (MicroPython) Mostek Zarządzany przez API (${safeName})
 import network, time, urequests, ubluetooth
 from micropython import const
 
@@ -812,7 +812,7 @@ export function Esp32Tab({
   }
 
   function downloadFirmware() {
-    const filename = firmwareLang === 'arduino' ? 'tablica_mpk_esp32.ino' : 'tablica_mpk_esp32.py';
+    const filename = firmwareLang === 'arduino' ? 'ipixel-depratures-esp32.ino' : 'ipixel-depratures-esp32.py';
     const blob = new Blob([firmwareCode], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -934,13 +934,13 @@ export function Esp32Tab({
           <div>
             <h2 className="text-base font-semibold text-slate-900">Zarejestrowane tablice LED (mostek PC i ESP32)</h2>
             <p className="text-xs text-slate-500 mt-1">
-              Mostek na Windows (<code className="font-mono">tablica_mpk_bridge.py</code>) tylko skanuje dostępne tablice BLE i rejestruje je tutaj automatycznie — całą konfigurację każdej tablicy ustawiasz poniżej w aplikacji webowej. W polu URL mostka wpisz adres opublikowanej aplikacji lub własnego serwera (adres podglądu edytora wymaga logowania).
+              Mostek na Windows (<code className="font-mono">ipixel-depratures-bridge.py</code>) tylko skanuje dostępne tablice BLE i rejestruje je tutaj automatycznie — całą konfigurację każdej tablicy ustawiasz poniżej w aplikacji webowej. W polu URL mostka wpisz adres opublikowanej aplikacji lub własnego serwera (adres podglądu edytora wymaga logowania).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <a
               href="/api/download/bridge"
-              download="tablica_mpk_bridge.py"
+              download="ipixel-depratures-bridge.py"
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
@@ -948,7 +948,7 @@ export function Esp32Tab({
             </a>
             <a
               href="/api/download/python"
-              download="tablica_mpk.py"
+              download="ipixel-depratures.py"
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />

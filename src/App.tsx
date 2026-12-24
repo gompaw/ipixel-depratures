@@ -15,7 +15,8 @@ import type {
   StopItem,
 } from './types';
 
-const PRESETS_KEY = 'tablica_mpk_presets_v1';
+const PRESETS_KEY = 'ipixel-depratures_presets_v1';
+const LEGACY_PRESETS_KEY = 'tablica_mpk_presets_v1';
 
 const DEFAULT_PRESETS: BoardPreset[] = [
   {
@@ -82,7 +83,8 @@ const DEFAULT_PRESETS: BoardPreset[] = [
 
 function loadSavedPresets(): BoardPreset[] {
   try {
-    const raw = window.localStorage.getItem(PRESETS_KEY);
+    const raw =
+      window.localStorage.getItem(PRESETS_KEY) ?? window.localStorage.getItem(LEGACY_PRESETS_KEY);
     if (!raw) return DEFAULT_PRESETS;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_PRESETS;
@@ -419,7 +421,7 @@ function DashboardApp({ authToken, envPassword, onLogout, onUnauthorized }: Dash
             }}
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            Tablica MPK
+            ipixel-depratures
           </a>
 
           <nav className="flex items-center gap-6 text-sm font-medium text-slate-600">

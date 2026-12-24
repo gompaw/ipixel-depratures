@@ -724,21 +724,21 @@ app.get('/api/clients/:id/packet', noStorePrivate, requireDeviceOrAdmin, async (
 
 // Pobieranie samodzielnego serwera w czystym Pythonie (bez pip install)
 app.get('/api/download/python', (_req, res) => {
-  const pyPath = path.join(__dirname, 'python', 'tablica_mpk.py');
+  const pyPath = path.join(__dirname, 'python', 'ipixel-depratures.py');
   if (!fs.existsSync(pyPath)) {
-    res.status(404).type('text/plain; charset=utf-8').send('Plik python/tablica_mpk.py nie istnieje.');
+    res.status(404).type('text/plain; charset=utf-8').send('Plik python/ipixel-depratures.py nie istnieje.');
     return;
   }
-  res.setHeader('Content-Disposition', 'attachment; filename="tablica_mpk.py"');
+  res.setHeader('Content-Disposition', 'attachment; filename="ipixel-depratures.py"');
   res.setHeader('Cache-Control', 'no-store');
   res.type('text/x-python; charset=utf-8').sendFile(pyPath);
 });
 
 // Pobieranie aplikacji desktopowej Windows (Tkinter + automatyczne wykrywanie i rejestracja tablic BLE)
 app.get('/api/download/bridge', (req, res) => {
-  const pyPath = path.join(__dirname, 'python', 'tablica_mpk_bridge.py');
+  const pyPath = path.join(__dirname, 'python', 'ipixel-depratures-bridge.py');
   if (!fs.existsSync(pyPath)) {
-    res.status(404).type('text/plain; charset=utf-8').send('Plik python/tablica_mpk_bridge.py nie istnieje.');
+    res.status(404).type('text/plain; charset=utf-8').send('Plik python/ipixel-depratures-bridge.py nie istnieje.');
     return;
   }
   let code = fs.readFileSync(pyPath, 'utf-8');
@@ -749,7 +749,7 @@ app.get('/api/download/bridge', (req, res) => {
     const dynamicUrl = `${proto}://${safeHost}`;
     code = code.replace(/^DEFAULT_API_URL\s*=\s*"[^"]*"/m, `DEFAULT_API_URL = "${dynamicUrl}"`);
   }
-  res.setHeader('Content-Disposition', 'attachment; filename="tablica_mpk_bridge.py"');
+  res.setHeader('Content-Disposition', 'attachment; filename="ipixel-depratures-bridge.py"');
   res.setHeader('Cache-Control', 'no-store');
   res.type('text/x-python; charset=utf-8').send(code);
 });
@@ -818,7 +818,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Tablica MPK server listening on http://localhost:${PORT}`);
+    console.log(`ipixel-depratures server listening on http://localhost:${PORT}`);
   });
 }
 
