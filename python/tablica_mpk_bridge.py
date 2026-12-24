@@ -19,6 +19,7 @@ Uruchomienie:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import queue
@@ -101,6 +102,7 @@ class DiscoveredBoard:
     page: int = 0
     page_count: int = 1
     page_sec: int = 6
+    last_pkt_hash: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -111,6 +113,7 @@ class BleBridgeEngine:
         self.log = log_fn
         self.on_update = on_update
         self.boards: dict[str, DiscoveredBoard] = {}
+        self.ble_clients: dict[str, Any] = {}
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
@@ -263,6 +266,37 @@ class BleBridgeEngine:
             b.last_reg_error = err_msg
             self.log(err_msg)
 
+    async def _disconnect_board(self, mac: str) -> None:
+        client = self.ble_clients.pop(mac, None)
+        if client is not None:
+            try:
+                if getattr(client, "is_connected", False):
+                    await client.disconnect()
+            except Exception:
+                pass
+
+    async def _disconnect_all(self) -> None:
+        for mac in list(self.ble_clients.keys()):
+            await self._disconnect_board(mac)
+
+    async def _get_or_connect_client(self, b: DiscoveredBoard):
+        client = self.ble_clients.get(b.mac)
+        if client is not None and getattr(client, "is_connected", False):
+            return client
+        if client is not None:
+            await self._disconnect_board(b.mac)
+
+        def _on_disconnect(_c: Any) -> None:
+            self.ble_clients.pop(b.mac, None)
+            b.last_pkt_hash = ""
+
+        client = BleakClient(b.mac, timeout=8.0, disconnected_callback=_on_disconnect)
+        await client.connect()
+        self.ble_clients[b.mac] = client
+        b.last_pkt_hash = ""
+        self.log(f"Połączono na stałe z tablicą BLE: {b.name} ({b.mac})")
+        return client
+
     async def _sync_one_board(self, base: str, token: str, b: DiscoveredBoard) -> None:
         if not b.registered:
             await self._register_board(base, token, b)
@@ -270,6 +304,9 @@ class BleBridgeEngine:
                 return
 
         if not b.enabled:
+            if b.mac in self.ble_clients:
+                await self._disconnect_board(b.mac)
+                b.last_pkt_hash = ""
             return
 
         now = time.time()
@@ -320,15 +357,27 @@ class BleBridgeEngine:
             b.next_send_ts = now + b.page_sec
             return
 
+        pkt_hash = hashlib.sha1(pkt).hexdigest()
+        existing_client = self.ble_clients.get(b.mac)
+        already_connected = existing_client is not None and getattr(existing_client, "is_connected", False)
+        if already_connected and pkt_hash == b.last_pkt_hash:
+            b.status = "Online · Połączono"
+            b.page = (b.page + 1) % b.page_count
+            b.next_send_ts = time.time() + b.page_sec
+            return
+
         try:
-            async with BleakClient(b.mac, timeout=8.0) as client:
-                for i in range(0, len(pkt), BLE_CHUNK_BYTES):
-                    await client.write_gatt_char(BLE_WRITE_UUID, pkt[i : i + BLE_CHUNK_BYTES], response=False)
-                    await asyncio.sleep(0.015)
-            b.status = "Online · Wysłano"
+            client = await self._get_or_connect_client(b)
+            for i in range(0, len(pkt), BLE_CHUNK_BYTES):
+                await client.write_gatt_char(BLE_WRITE_UUID, pkt[i : i + BLE_CHUNK_BYTES], response=False)
+                await asyncio.sleep(0.015)
+            b.last_pkt_hash = pkt_hash
+            b.status = "Online · Połączono"
             b.last_frame = f"str. {b.page + 1}/{b.page_count} [{fmt}, {frames} kl., {len(pkt)} B]"
             b.page = (b.page + 1) % b.page_count
         except Exception as exc:
+            await self._disconnect_board(b.mac)
+            b.last_pkt_hash = ""
             b.status = f"Błąd BLE: {str(exc)[:28]}"
         b.next_send_ts = time.time() + b.page_sec
 
@@ -351,7 +400,8 @@ class BleBridgeEngine:
                         brd.next_send_ts = 0.0
                         brd.last_reg_error = ""
             now = time.time()
-            if self.scan_now_flag or (now - self.last_scan_ts >= SCAN_INTERVAL_S):
+            has_connected = any(getattr(c, "is_connected", False) for c in self.ble_clients.values())
+            if self.scan_now_flag or (not has_connected and now - self.last_scan_ts >= SCAN_INTERVAL_S):
                 self.scan_now_flag = False
                 self.last_scan_ts = now
                 await self._scan_ble()
@@ -368,6 +418,7 @@ class BleBridgeEngine:
 
             await asyncio.sleep(0.5)
 
+        await self._disconnect_all()
         self.log("Mostek BLE zatrzymany.")
         self.on_update()
 
