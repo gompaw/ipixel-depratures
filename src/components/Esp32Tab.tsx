@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -556,6 +557,8 @@ export function Esp32Tab({
   const packetPath = `/api/esp32/packet?${previewQuery.toString()}`;
   const previewSrc = `${previewPath}&_t=${refreshTick}`;
   const managedPacketUrl = `${origin}/api/clients/${encodeURIComponent(safeClientId)}/packet`;
+  const publicViewPath = `/view/${encodeURIComponent(safeClientId)}`;
+  const publicViewUrl = `${origin}${publicViewPath}`;
 
   const loadPacketMeta = useCallback(async () => {
     if (parsedStops.length === 0) return;
@@ -1071,11 +1074,34 @@ export function Esp32Tab({
             <span className="tabular-nums">
               Podgląd tej tablicy · {activeSize.w}×{activeSize.h} px · Strona {meta.pageIndex + 1}/{meta.pageCount}
             </span>
-            <span className="font-mono tabular-nums text-slate-300">
-              {meta.format.toUpperCase()} · {meta.frameCount} kl.
-              {meta.format === 'gif' && meta.durationMs > 0 ? ` (~${(meta.durationMs / 1000).toFixed(1)} s)` : ''} ·{' '}
-              {meta.mediaBytes} B · Pakiet BLE: {meta.packetBytes} B
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono tabular-nums text-slate-300">
+                {meta.format.toUpperCase()} · {meta.frameCount} kl.
+                {meta.format === 'gif' && meta.durationMs > 0 ? ` (~${(meta.durationMs / 1000).toFixed(1)} s)` : ''} ·{' '}
+                {meta.mediaBytes} B · Pakiet BLE: {meta.packetBytes} B
+              </span>
+              <a
+                href={publicViewPath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3 h-3" />
+                Podgląd bez logowania
+              </a>
+              <button
+                type="button"
+                onClick={() => copy('publicViewUrl', publicViewUrl)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+              >
+                {copiedKey === 'publicViewUrl' ? (
+                  <Check className="w-3 h-3 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                {copiedKey === 'publicViewUrl' ? 'Skopiowano' : 'Kopiuj link'}
+              </button>
+            </div>
           </div>
 
           <div className="w-full overflow-x-auto flex justify-center py-2">

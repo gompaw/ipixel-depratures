@@ -13,6 +13,7 @@ import {
   stripPolish,
 } from './server/transit.ts';
 import { normalizeTheme, renderStandaloneHtmlBoard } from './server/htmlBoard.ts';
+import { renderLedViewErrorPage, renderLedViewPage } from './server/ledView.ts';
 import {
   buildIPixelMediaPacket,
   normalizeHexColor,
@@ -796,6 +797,175 @@ app.get('/board', (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="tablica-${safeSlug}.html"`);
   }
   res.setHeader('Cache-Control', 'no-store');
+  res.type('text/html; charset=utf-8').send(html);
+});
+
+// Publiczny obraz klatki / animacji GIF dla zarejestrowanej tablicy (bez logowania, bez ujawniania IP/MAC/tokenu)
+app.get('/api/view/:id/preview', allowReadOnlyCors, async (req, res) => {
+  const id = sanitizeClientId(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'Nieprawidłowy identyfikator tablicy.' });
+    return;
+  }
+  const client = getClient(id);
+  if (!client) {
+    res.status(404).json({ error: 'Nie znaleziono tablicy.' });
+    return;
+  }
+  const c = client.config;
+  const page = Math.max(0, Number.parseInt(String(req.query.page ?? '0'), 10) || 0);
+  const forcePng = req.query.mode === 'png';
+  try {
+    const data = await getDepartures({
+      city: c.city,
+      stops: c.stops,
+      lines: c.lines,
+      maxMin: c.maxMin,
+      limit: c.maxPages * 2,
+    });
+    const media = renderDepartureLedMedia(
+      {
+        departures: data.departures,
+        width: c.width,
+        height: c.height,
+        page,
+        brightness: c.brightness,
+        maxPages: c.maxPages,
+        scroll: c.scroll,
+        frameMs: c.frameMs,
+        colors: c,
+      },
+      forcePng ? 'png' : undefined,
+    );
+    setMediaHeaders(res, media);
+    res.setHeader('X-Config-Version', String(c.updatedAt));
+    res.setHeader('X-Page-Sec', String(c.pageSec));
+    res.setHeader('X-Frame-Ms', String(c.frameMs));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.type(media.mimeType).send(media.data);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Nie udało się wygenerować podglądu tablicy.';
+    res.status(502).json({ error: msg });
+  }
+});
+
+// Publiczna wizualizacja LED konkretnej zarejestrowanej tablicy (bez logowania)
+app.get('/view/:id', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const id = sanitizeClientId(req.params.id);
+  if (!id) {
+    res
+      .status(400)
+      .type('text/html; charset=utf-8')
+      .send(renderLedViewErrorPage('Nieprawidłowy adres', 'Podany identyfikator tablicy jest nieprawidłowy.'));
+    return;
+  }
+  const client = getClient(id);
+  if (!client) {
+    res
+      .status(404)
+      .type('text/html; charset=utf-8')
+      .send(renderLedViewErrorPage('Nie znaleziono tablicy', 'Ta tablica nie istnieje lub została usunięta z panelu.'));
+    return;
+  }
+  const c = client.config;
+  const fixedPage =
+    req.query.page !== undefined && req.query.page !== ''
+      ? Math.max(0, Number.parseInt(String(req.query.page), 10) || 0)
+      : null;
+  const embed = req.query.embed === '1' || req.query.embed === 'true';
+  const showGrid = req.query.grid !== '0' && req.query.grid !== 'false';
+  const showMeta = req.query.meta !== '0' && req.query.meta !== 'false';
+
+  const html = renderLedViewPage({
+    title: client.name || client.id,
+    subtitle: `${getCityLabel(c.city)} · ${c.width}×${c.height} px`,
+    width: c.width,
+    height: c.height,
+    pageSec: c.pageSec,
+    fixedPage,
+    previewBaseUrl: `/api/view/${encodeURIComponent(client.id)}/preview`,
+    embed,
+    showGrid,
+    showMeta,
+    bgColor: c.bgColor,
+  });
+  res.type('text/html; charset=utf-8').send(html);
+});
+
+// Publiczna wizualizacja LED na podstawie parametrów URL (bez logowania)
+app.get('/view', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const city = normalizeCity(String(req.query.city ?? 'pkp'));
+  const stops = parseListParam(String(req.query.stops ?? ''), 12);
+  if (!city || stops.length === 0) {
+    res
+      .status(400)
+      .type('text/html; charset=utf-8')
+      .send(
+        renderLedViewErrorPage(
+          'Brak parametrów tablicy',
+          'Użyj adresu /view/<ID_TABLICY> albo podaj parametry ?city=...&stops=...',
+        ),
+      );
+    return;
+  }
+
+  const params = new URLSearchParams();
+  params.set('city', city);
+  params.set('stops', stops.join(','));
+  const passKeys = [
+    'lines',
+    'maxMin',
+    'w',
+    'h',
+    'brightness',
+    'maxPages',
+    'scroll',
+    'frameMs',
+    'bgColor',
+    'lineColor',
+    'destColor',
+    'carrierColor',
+    'liveColor',
+    'schedColor',
+    'delayColor',
+  ];
+  for (const key of passKeys) {
+    const val = req.query[key];
+    if (typeof val === 'string' && val.trim() !== '') {
+      params.set(key, val.trim());
+    }
+  }
+
+  const width = Math.max(16, Math.min(128, Number.parseInt(String(req.query.w ?? '64'), 10) || 64));
+  const height = Math.max(8, Math.min(32, Number.parseInt(String(req.query.h ?? '16'), 10) || 16));
+  const pageSec = Math.max(3, Math.min(60, Number.parseInt(String(req.query.pageSec ?? '6'), 10) || 6));
+  const fixedPage =
+    req.query.page !== undefined && req.query.page !== ''
+      ? Math.max(0, Number.parseInt(String(req.query.page), 10) || 0)
+      : null;
+  const embed = req.query.embed === '1' || req.query.embed === 'true';
+  const showGrid = req.query.grid !== '0' && req.query.grid !== 'false';
+  const showMeta = req.query.meta !== '0' && req.query.meta !== 'false';
+  const title = String(req.query.title ?? '').trim().slice(0, 80) || `${getCityLabel(city)} — Tablica LED`;
+  const bgColor = normalizeHexColor(req.query.bgColor, '#000000');
+
+  const html = renderLedViewPage({
+    title,
+    subtitle: `${getCityLabel(city)} · ${width}×${height} px`,
+    width,
+    height,
+    pageSec,
+    fixedPage,
+    previewBaseUrl: `/api/esp32/preview?${params.toString()}`,
+    embed,
+    showGrid,
+    showMeta,
+    bgColor,
+  });
   res.type('text/html; charset=utf-8').send(html);
 });
 
