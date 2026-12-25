@@ -70,6 +70,60 @@ def normalize_token(raw: str) -> str:
     return "".join(t.split())
 
 
+def get_config_path() -> str:
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "ipixel-depratures", "config.json")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "ipixel-depratures", "config.json")
+
+
+def load_saved_config() -> dict[str, str]:
+    path = get_config_path()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, str] = {}
+        api_url = data.get("api_url")
+        token = data.get("token")
+        if isinstance(api_url, str) and api_url.strip():
+            out["api_url"] = api_url.strip()
+        if isinstance(token, str):
+            out["token"] = normalize_token(token)
+        return out
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_config(api_url: str, token: str) -> bool:
+    path = get_config_path()
+    parent = os.path.dirname(path)
+    tmp_path = f"{path}.tmp"
+    payload = {
+        "api_url": (api_url or "").strip(),
+        "token": normalize_token(token),
+    }
+    try:
+        os.makedirs(parent, exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+        return True
+    except OSError:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
 def api_call(
     base_url: str,
     method: str,
@@ -81,7 +135,7 @@ def api_call(
     url = base_url.rstrip("/") + path
     clean_tok = normalize_token(token)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"User-Agent": "ipixel-depratures-BLEBridge/2.2", "Accept": "application/json,*/*"}
+    headers = {"User-Agent": "ipixel-depratures-BLEBridge/2.3", "Accept": "application/json,*/*"}
     if clean_tok:
         headers["Authorization"] = f"Bearer {clean_tok}"
         headers["X-Bridge-Token"] = clean_tok
@@ -452,10 +506,14 @@ class BridgeWindow:
         self.root.minsize(700, 400)
 
         self.log_queue: queue.Queue[str] = queue.Queue()
-        self.api_url_var = tk.StringVar(value=DEFAULT_API_URL)
-        self.token_var = tk.StringVar(
-            value=(os.environ.get("IPIXEL_DEPRATURES_TOKEN") or os.environ.get("TABLICA_MPK_TOKEN") or "").strip()
-        )
+        saved = load_saved_config()
+        env_token = (os.environ.get("IPIXEL_DEPRATURES_TOKEN") or os.environ.get("TABLICA_MPK_TOKEN") or "").strip()
+        initial_url = saved.get("api_url") or DEFAULT_API_URL
+        initial_token = saved["token"] if "token" in saved and saved["token"] else normalize_token(env_token)
+
+        self._save_after_id: str | None = None
+        self.api_url_var = tk.StringVar(value=initial_url)
+        self.token_var = tk.StringVar(value=initial_token)
         self.show_token_var = tk.BooleanVar(value=False)
         self.state_var = tk.StringVar(
             value="Gotowy" if HAS_BLEAK else "Brak biblioteki bleak (zainstaluj: pip install bleak)"
@@ -469,12 +527,44 @@ class BridgeWindow:
         )
         self.api_url_var.trace_add("write", lambda *_: self._sync_credentials())
         self.token_var.trace_add("write", lambda *_: self._sync_credentials())
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._build_ui()
+        if saved.get("api_url") or saved.get("token"):
+            loaded_parts = []
+            if saved.get("api_url"):
+                loaded_parts.append("adres serwera")
+            if saved.get("token"):
+                loaded_parts.append("token")
+            self._enqueue_log(f"Wczytano zapisaną konfigurację ({', '.join(loaded_parts)}).")
         self._drain_logs()
 
     def _sync_credentials(self) -> None:
         self.engine.set_credentials(self.api_url_var.get(), self.token_var.get())
+        self._schedule_save()
+
+    def _schedule_save(self) -> None:
+        if self._save_after_id is not None:
+            try:
+                self.root.after_cancel(self._save_after_id)
+            except tk.TclError:
+                pass
+        self._save_after_id = self.root.after(500, self._save_now)
+
+    def _save_now(self) -> None:
+        self._save_after_id = None
+        save_config(self.api_url_var.get(), self.token_var.get())
+
+    def _on_close(self) -> None:
+        if self._save_after_id is not None:
+            try:
+                self.root.after_cancel(self._save_after_id)
+            except tk.TclError:
+                pass
+            self._save_after_id = None
+        save_config(self.api_url_var.get(), self.token_var.get())
+        self.engine.stop()
+        self.root.destroy()
 
     def _toggle_show_token(self) -> None:
         self.token_entry.config(show="" if self.show_token_var.get() else "*")
